@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net 'sha256-RJN00kyrvsMYBmbCY4i67qqcO0X6uIVokbQPn05i/iE='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net https://formsubmit.co https://formspree.io; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net 'sha256-hGgZEh0/7vcvsKd0T5pb8AP6tgP49ixd4NnWcM32pn0='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://cdn.jsdelivr.net; connect-src 'self' https://cdn.jsdelivr.net https://formsubmit.co https://api.web3forms.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <title>Alok Singh | Cybersecurity Instructor</title>
 <meta name="description" content="Alok Singh is a cybersecurity instructor and practitioner with 9+ years across technical training, curriculum development, penetration testing and SOC operations. Based in Saskatoon, Canada.">
@@ -769,6 +769,9 @@ const SITE = {
   // Leave formEndpoint empty to fall back to opening the visitor's email app instead.
   enquiry: {
     formEndpoint: "https://formsubmit.co/ajax/aloklakhansingh@gmail.com",
+    // Backup route used automatically if the one above can't be reached (e.g. a network blocks formsubmit.co).
+    // Get a free key at https://web3forms.com (enter your email, the key is emailed to you), then paste it here.
+    web3formsKey: "",
     title: "Training, hiring or a security project?",
     lead: "Tell me what you need. I work with teams, colleges and organisations across Canada and the US.",
     offers: [
@@ -913,12 +916,23 @@ const SITE = {
       const mailHref = "mailto:" + SITE.email + "?subject=" + encodeURIComponent(subject) + "&body=" + encodeURIComponent(mailBody);
       if (E.formEndpoint) {
         send.disabled = true; send.textContent = "Sending…";
-        try {
-          const r = await fetch(E.formEndpoint, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({ Name: d.name, Email: d.email, Organisation: d.organisation || "-", "Team / class size": d.size || "-", "Interested in": d.topic, "Courses requested": d.courses.length ? d.courses.join(", ") : "-", Message: d.message,
-              _subject: subject, _replyto: d.email, _template: "table", _captcha: "false" }) });
+        // Two delivery routes to the same inbox, tried in order. A network that blocks one domain rarely blocks both.
+        const postJSON = async (url, payload) => {
+          const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(payload) });
           const j = await r.json().catch(() => ({}));
           if (!r.ok || j.success === false || j.success === "false") throw new Error(j.message || r.status);
+        };
+        const viaFormSubmit = () => postJSON(E.formEndpoint, { Name: d.name, Email: d.email, Organisation: d.organisation || "-", "Team / class size": d.size || "-", "Interested in": d.topic, "Courses requested": d.courses.length ? d.courses.join(", ") : "-", Message: d.message,
+          _subject: subject, _replyto: d.email, _template: "table", _captcha: "false" });
+        const viaWeb3Forms = () => postJSON("https://api.web3forms.com/submit", { access_key: E.web3formsKey, subject, from_name: d.name, name: d.name, email: d.email, Organisation: d.organisation || "-", "Team / class size": d.size || "-",
+          "Interested in": d.topic, "Courses requested": d.courses.length ? d.courses.join(", ") : "-", message: d.message, botcheck: "" });
+        try {
+          try { await viaFormSubmit(); }
+          catch (first) {
+            if (!E.web3formsKey) throw first;
+            console.warn("Enquiry form: primary route failed (" + (first && first.message) + "), trying backup");
+            try { await viaWeb3Forms(); } catch (second) { throw first instanceof TypeError ? second : first; }
+          }
           form.reset(); syncCourses(); syncMsgCount();
           status.className = "enq-status ok"; status.textContent = "Thanks, " + d.name + ". Your enquiry was sent and I'll reply by email.";
         } catch (err) {
